@@ -178,39 +178,81 @@ page = st.sidebar.radio(
     ["Overzicht", "Processen", "Teams", "Medewerker", "Ontwikkelbehoefte"],
 )
 
-# ---------- Pagina 1 ----------
+# ---------- Pagina 1: Uitgebreid managementoverzicht ----------
 if page == "Overzicht":
     cells = filtered[PROCESS_COLS]
     employees = len(filtered)
-    skilled_people = int((cells == "Bekwaam").any(axis=1).sum())
-    active_people = int(cells.isin(["Bekwaam", "Werkzaam"]).any(axis=1).sum())
+    bekwaam_count = (cells == "Bekwaam").sum(axis=1)
+    inzetbaar_count = cells.isin(["Bekwaam", "Werkzaam"]).sum(axis=1)
+    skilled_people = int((bekwaam_count >= 1).sum())
+    active_people = int((inzetbaar_count >= 1).sum())
+    multi_inzetbaar = int((inzetbaar_count >= 2).sum())
+    uitwisselbaarheid = pct(multi_inzetbaar, employees)
     gap_regs = int((cells == "Werkzaam").sum().sum())
+    total_registrations = int(cells.isin(["Bekwaam", "Werkzaam"]).sum().sum())
+    total_skilled = int((cells == "Bekwaam").sum().sum())
+    avg_bekwaam = pct(total_skilled, total_registrations)
 
+    st.subheader("Kerncijfers STR2")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Medewerkers", employees)
-    c2.metric("Minimaal 1 proces bekwaam", f"{pct(skilled_people, employees):.0f}%", f"{skilled_people} medewerkers")
-    c3.metric("Minimaal 1 proces inzetbaar", f"{pct(active_people, employees):.0f}%", f"{active_people} medewerkers")
-    c4.metric("Werkzaam, nog niet bekwaam", gap_regs, "procesregistraties")
+    c2.metric("Minimaal 1 proces bekwaam", f"{pct(skilled_people, employees):.1f}%", f"{skilled_people} medewerkers")
+    c3.metric("Minimaal 1 proces inzetbaar", f"{pct(active_people, employees):.1f}%", f"{active_people} medewerkers")
+    c4.metric("Bekwaam binnen geregistreerde inzet", f"{avg_bekwaam:.1f}%")
 
-    left, right = st.columns([1.5, 1])
+    c5, c6, c7, c8 = st.columns(4)
+    c5.metric("Uitwisselbaarheid", f"{uitwisselbaarheid:.1f}%", "2+ processen inzetbaar")
+    c6.metric("Multi-inzetbaar", multi_inzetbaar, "2+ processen")
+    c7.metric("Ontwikkelbehoefte", gap_regs, "werkzaam, nog niet bekwaam")
+    grens = st.number_input("Grens kwetsbaar proces: minder dan dit aantal bekwame medewerkers", min_value=1, max_value=100, value=3, step=1)
+    kwetsbaar = proc[(proc["Werkzaam"] > 0) & (proc["Bekwaam"] < grens)]
+    c8.metric("Kwetsbare processen", len(kwetsbaar), f"minder dan {grens} bekwaam")
+
+    st.caption("Uitwisselbaarheid = aandeel medewerkers dat bij minstens twee processen de status Bekwaam of Werkzaam heeft. Dit is een operationele definitie; toets deze aan de definitie van het Excel-tabblad 'Grafieken'.")
+    left, right = st.columns(2)
     with left:
-        display = proc.sort_values("% inzetbaar")
-        fig = go.Figure()
-        fig.add_bar(y=display["Proces"], x=display["% inzetbaar"], name="Inzetbaar", orientation="h", marker_color=BLUE)
-        fig.add_bar(y=display["Proces"], x=display["% bekwaam"], name="Bekwaam binnen proces", orientation="h", marker_color=ORANGE)
-        fig.update_layout(title="Procesdekking en bekwaamheid", barmode="group", height=560, xaxis_title="Percentage (verschillende noemers)", legend_orientation="h")
+        st.subheader("Uitwisselbaarheid per teamleider")
+        exchange_rows = []
+        for team, group in filtered.groupby("Teamlead"):
+            n = len(group)
+            multi = int((group[PROCESS_COLS].isin(["Bekwaam", "Werkzaam"]).sum(axis=1) >= 2).sum())
+            exchange_rows.append({"Teamleider": str(team), "Uitwisselbaarheid (%)": pct(multi, n), "Multi-inzetbaar": multi, "Medewerkers": n})
+        exchange_df = pd.DataFrame(exchange_rows)
+        if not exchange_df.empty:
+            fig = px.bar(exchange_df.sort_values("Uitwisselbaarheid (%)"), x="Uitwisselbaarheid (%)", y="Teamleider", orientation="h", text="Uitwisselbaarheid (%)", color_discrete_sequence=[ORANGE], hover_data=["Multi-inzetbaar", "Medewerkers"])
+            fig.update_traces(texttemplate="%{x:.1f}%", textposition="outside")
+            fig.update_layout(height=410, xaxis_range=[0, 105], xaxis_title="% multi-inzetbaar", yaxis_title="", margin=dict(l=5,r=35,t=10,b=10))
+            st.plotly_chart(fig, use_container_width=True)
+    with right:
+        st.subheader("Bekwaamheid binnen ieder proces")
+        process_display = proc[proc["Werkzaam"] > 0].sort_values("% bekwaam")
+        fig = px.bar(process_display, x="% bekwaam", y="Proces", orientation="h", color_discrete_sequence=[BLUE], hover_data=["Bekwaam", "Werkzaam", "Alleen werkzaam"])
+        fig.update_layout(height=410, xaxis_range=[0, 105], xaxis_title="Bekwaam / (bekwaam + werkzaam) × 100", yaxis_title="", margin=dict(l=5,r=20,t=10,b=10))
+        st.plotly_chart(fig, use_container_width=True)
+
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Aantal bekwame processen per medewerker")
+        distribution = bekwaam_count.clip(upper=4).value_counts().reindex(range(5), fill_value=0).sort_index()
+        labels = ["0", "1", "2", "3", "4+"]
+        fig = px.bar(x=labels, y=distribution.values, labels={"x":"Aantal processen", "y":"Aantal medewerkers"}, text=distribution.values, color_discrete_sequence=[BLUE])
+        fig.update_layout(height=350, showlegend=False, margin=dict(l=5,r=5,t=10,b=10))
         st.plotly_chart(fig, use_container_width=True)
     with right:
-        dept_rows=[]
-        for dept,g in filtered.groupby("Afdeling"):
-            c=g[PROCESS_COLS]
-            dept_rows.append({"Afdeling":dept,"Bekwaam":int((c=="Bekwaam").sum().sum()),"Werkzaam":int((c=="Werkzaam").sum().sum())})
-        dept=pd.DataFrame(dept_rows)
-        fig=px.bar(dept,x="Afdeling",y=["Bekwaam","Werkzaam"],barmode="stack",color_discrete_sequence=[ORANGE,BLUE],title="Registraties per afdeling")
-        fig.update_layout(height=360, yaxis_title="Aantal procesregistraties", legend_title="Status")
-        st.plotly_chart(fig,use_container_width=True)
-        st.markdown("#### Grootste skill-gaps")
-        st.dataframe(proc.nlargest(5,"Skill-gap")[["Proces","Bekwaam","Alleen werkzaam","Skill-gap"]], hide_index=True, use_container_width=True)
+        st.subheader("Ontwikkelbehoefte per proces")
+        gaps = proc.sort_values("Alleen werkzaam", ascending=False).head(10)
+        fig = px.bar(gaps, x="Alleen werkzaam", y="Proces", orientation="h", color_discrete_sequence=[ORANGE], text="Alleen werkzaam")
+        fig.update_layout(height=350, yaxis=dict(autorange="reversed"), xaxis_title="Aantal werkzaam, nog niet bekwaam", yaxis_title="", margin=dict(l=5,r=10,t=10,b=10))
+        st.plotly_chart(fig, use_container_width=True)
+
+    st.subheader("Kwetsbare processen")
+    st.caption("Alleen processen met geregistreerde inzet; de gekozen grens is een signalering, geen vastgestelde personeelsnorm.")
+    if kwetsbaar.empty:
+        st.success("Geen processen onder de ingestelde grens.")
+    else:
+        show = kwetsbaar[["Proces", "Bekwaam", "Alleen werkzaam", "Werkzaam", "% bekwaam"]].copy()
+        show.columns = ["Proces", "Bekwaam", "Werkzaam, nog niet bekwaam", "Totaal inzetbaar", "% bekwaam binnen proces"]
+        st.dataframe(show.style.format({"% bekwaam binnen proces": "{:.1f}%"}), hide_index=True, use_container_width=True)
 
 # ---------- Pagina 2 ----------
 elif page == "Processen":
@@ -284,4 +326,3 @@ else:
 
 st.divider()
 st.caption("Dashboard leest uitsluitend het tabblad 'Matrix S2 Optie 2'. Wijzig de Excel-bron en upload/vervang het bestand om de cijfers te vernieuwen.")
-
